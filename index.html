@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RIDDLE ME THIS by beyond subtitles</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @keyframes fall {
+            to {
+                transform: translateY(100vh) rotate(360deg);
+            }
+        }
+        .confetti-piece {
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            top: -10px;
+        }
+        input:disabled {
+            background-color: transparent;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script>
+        const GRID_SIZE = 15;
+        
+        const words = {
+            across: [
+                { id: 1, answer: 'HAZY', row: 1, col: 3, clue: 'Когда туман настолько густой, что мысли расплываются (4 буквы)', number: 1 },
+                { id: 6, answer: 'IMPOSTOR', row: 3, col: 6, clue: 'Синдром, когда чувствуешь себя самозванцем (8 букв)', number: 6 },
+                { id: 8, answer: 'SCORCHER', row: 8, col: 2, clue: 'Такое жаркое лето, что даже асфальт плавится (8 букв)', number: 8 },
+                { id: 10, answer: 'DOG DAYS', row: 10, col: 1, clue: 'Самые ленивые дни лета, когда даже собаки не лают (2 слова, 7 букв)', number: 10 },
+                { id: 11, answer: 'RENT-FREE', row: 12, col: 4, clue: 'Когда что-то прочно обосновалось в ваших мыслях без вашего на то согласия, заставляя вас постоянно об этом думать (8 букв)', number: 11 },
+                { id: 12, answer: 'SONDER', row: 14, col: 1, clue: 'Осознание того, что жизнь случайного прохожего так же сложна, как твоя (6 букв)', number: 12 }
+            ],
+            down: [
+                { id: 4, answer: 'BLIND SPOT', row: 2, col: 2, clue: 'То, что мешает увидеть другую машину на парковке (2 слова, 9 букв)', number: 4 },
+                { id: 2, answer: 'ALFRESCO', row: 1, col: 4, clue: 'Обед на открытом воздухе по-итальянски (8 букв)', number: 2 },
+                { id: 9, answer: 'RED EYE', row: 8, col: 5, clue: 'Ночной рейс (2 слова, 6 букв)', number: 9 },
+                { id: 5, answer: 'BOOKWORM', row: 2, col: 9, clue: 'Книжный червь, книголюб (8 букв)', number: 5 },
+                { id: 7, answer: 'BEACH READ', row: 5, col: 11, clue: 'Легкая, развлекательная книга, которую обычно берут с собой на пляж, в отпуск или на отдых (2 слова, 9 букв)', number: 7 },
+                { id: 3, answer: 'CORE MEMORY', row: 1, col: 13, clue: 'Эмоционально значимое воспоминание, которое формирует личность (2 слова, 10 букв)', number: 3 }
+            ]
+        };
+
+        let grid = [];
+        let selectedCell = null;
+        let currentClue = '';
+        let currentDirection = null; // 'across' или 'down'
+        let isCompleted = false;
+        let timer = 0;
+        let isRunning = true;
+        let timerInterval = null;
+
+        function initializeGrid() {
+            const savedState = localStorage.getItem('crosswordState');
+            if (savedState) {
+                const parsed = JSON.parse(savedState);
+                timer = parsed.timer || 0;
+                isCompleted = parsed.isCompleted || false;
+                if (parsed.isCompleted) {
+                    isRunning = false;
+                }
+                return parsed.grid;
+            }
+
+            const newGrid = Array(GRID_SIZE).fill(null).map(() => 
+                Array(GRID_SIZE).fill(null).map(() => ({ 
+                    letter: '', 
+                    isBlack: true, 
+                    number: null,
+                    isSpace: false,
+                    isDash: false
+                }))
+            );
+
+            [...words.across, ...words.down].forEach(word => {
+                const isAcross = words.across.includes(word);
+                for (let i = 0; i < word.answer.length; i++) {
+                    const r = isAcross ? word.row : word.row + i;
+                    const c = isAcross ? word.col + i : word.col;
+                    
+                    if (r < GRID_SIZE && c < GRID_SIZE) {
+                        newGrid[r][c].isBlack = false;
+                        
+                        if (word.answer[i] === ' ') {
+                            newGrid[r][c].isSpace = true;
+                            newGrid[r][c].letter = ' ';
+                        } else if (word.answer[i] === '-') {
+                            newGrid[r][c].isDash = true;
+                            newGrid[r][c].letter = '-';
+                        }
+                        
+                        if (i === 0 && !newGrid[r][c].isSpace && !newGrid[r][c].isDash) {
+                            newGrid[r][c].number = word.number;
+                        }
+                    }
+                }
+            });
+
+            return newGrid;
+        }
+
+        function formatTime(seconds) {
+            const mins = Math.floor(seconds / 60);
+            const secs = seconds % 60;
+            return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+        }
+
+        function findWordAtCell(row, col) {
+            for (let word of words.across) {
+                if (word.row === row && col >= word.col && col < word.col + word.answer.length) {
+                    return { word, direction: 'across' };
+                }
+            }
+            for (let word of words.down) {
+                if (word.col === col && row >= word.row && row < word.row + word.answer.length) {
+                    return { word, direction: 'down' };
+                }
+            }
+            return null;
+        }
+
+        function checkWord(word, direction) {
+            const isAcross = direction === 'across';
+            for (let i = 0; i < word.answer.length; i++) {
+                const r = isAcross ? word.row : word.row + i;
+                const c = isAcross ? word.col + i : word.col;
+                
+                if (word.answer[i] !== ' ' && word.answer[i] !== '-') {
+                    if (grid[r][c].letter.toUpperCase() !== word.answer[i]) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        function isWordComplete(word, direction) {
+            const isAcross = direction === 'across';
+            for (let i = 0; i < word.answer.length; i++) {
+                const r = isAcross ? word.row : word.row + i;
+                const c = isAcross ? word.col + i : word.col;
+                
+                if (word.answer[i] !== ' ' && word.answer[i] !== '-') {
+                    if (!grid[r][c].letter) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        function checkCompletion() {
+            const allWords = [...words.across, ...words.down];
+            for (let word of allWords) {
+                const direction = words.across.includes(word) ? 'across' : 'down';
+                const isAcross = direction === 'across';
+                
+                for (let i = 0; i < word.answer.length; i++) {
+                    const r = isAcross ? word.row : word.row + i;
+                    const c = isAcross ? word.col + i : word.col;
+                    
+                    if (word.answer[i] !== ' ' && word.answer[i] !== '-') {
+                        if (grid[r][c].letter.toUpperCase() !== word.answer[i]) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        function calculateProgress() {
+            let totalLetters = 0;
+            let correctLetters = 0;
+            
+            const allWords = [...words.across, ...words.down];
+            const checkedCells = new Set();
+            
+            allWords.forEach(word => {
+                const direction = words.across.includes(word) ? 'across' : 'down';
+                const isAcross = direction === 'across';
+                
+                for (let i = 0; i < word.answer.length; i++) {
+                    const r = isAcross ? word.row : word.row + i;
+                    const c = isAcross ? word.col + i : word.col;
+                    const cellKey = `${r}-${c}`;
+                    
+                    if (word.answer[i] !== ' ' && word.answer[i] !== '-' && !checkedCells.has(cellKey)) {
+                        checkedCells.add(cellKey);
+                        totalLetters++;
+                        if (grid[r][c].letter.toUpperCase() === word.answer[i]) {
+                            correctLetters++;
+                        }
+                    }
+                }
+            });
+            
+            return { correctLetters, totalLetters, percentage: (correctLetters / totalLetters) * 100 };
+        }
+
+        function showConfetti() {
+            const container = document.createElement('div');
+            container.className = 'fixed inset-0 pointer-events-none z-50';
+            container.id = 'confetti';
+            
+            const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff'];
+            
+            for (let i = 0; i < 50; i++) {
+                const piece = document.createElement('div');
+                piece.className = 'confetti-piece';
+                piece.style.left = `${Math.random() * 100}%`;
+                piece.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
+                piece.style.animation = `fall ${3 + Math.random() * 2}s linear ${Math.random() * 2}s`;
+                container.appendChild(piece);
+            }
+            
+            document.body.appendChild(container);
+            setTimeout(() => container.remove(), 7000);
+        }
+
+        function handleCellClick(row, col) {
+            if (isCompleted || grid[row][col].isBlack || grid[row][col].isSpace || grid[row][col].isDash) return;
+            
+            const wordInfo = findWordAtCell(row, col);
+            
+            // Если кликнули на ту же клетку - переключаем направление
+            if (selectedCell && selectedCell.row === row && selectedCell.col === col && wordInfo) {
+                // Проверяем, есть ли слово в другом направлении
+                const acrossWord = words.across.find(w => 
+                    w.row === row && col >= w.col && col < w.col + w.answer.length
+                );
+                const downWord = words.down.find(w => 
+                    w.col === col && row >= w.row && row < w.row + w.answer.length
+                );
+                
+                // Если есть оба направления, переключаем
+                if (acrossWord && downWord) {
+                    if (currentDirection === 'across') {
+                        currentDirection = 'down';
+                        currentClue = `По вертикали (down): ${downWord.clue}`;
+                    } else {
+                        currentDirection = 'across';
+                        currentClue = `По горизонтали (across): ${acrossWord.clue}`;
+                    }
+                }
+            } else {
+                // Первый клик на клетку - определяем направление по наличию слов
+                selectedCell = { row, col };
+                
+                if (wordInfo) {
+                    currentDirection = wordInfo.direction;
+                    currentClue = `${wordInfo.direction === 'across' ? 'По горизонтали (across)' : 'По вертикали (down)'}: ${wordInfo.word.clue}`;
+                }
+            }
+            
+            render();
+            
+            const input = document.querySelector(`input[data-row="${row}"][data-col="${col}"]`);
+            if (input) input.focus();
+        }
+
+        function handleInput(row, col, value) {
+            if (isCompleted) return;
+
+            if (!value) {
+                grid[row][col].letter = '';
+                localStorage.setItem('crosswordState', JSON.stringify({ grid, timer, isCompleted }));
+                render();
+                return;
+            }
+            
+            // Устанавливаем новую букву (заменяя существующую если есть)
+            grid[row][col].letter = value.toUpperCase();
+
+            // Используем текущее направление, установленное при клике
+            if (currentDirection) {
+                const isAcross = currentDirection === 'across';
+                
+                // Находим слово в выбранном направлении
+                let currentWord = null;
+                if (isAcross) {
+                    currentWord = words.across.find(w => 
+                        w.row === row && col >= w.col && col < w.col + w.answer.length
+                    );
+                } else {
+                    currentWord = words.down.find(w => 
+                        w.col === col && row >= w.row && row < w.row + w.answer.length
+                    );
+                }
+                
+                if (currentWord) {
+                    let nextRow = row;
+                    let nextCol = col;
+                    
+                    // Двигаемся к следующей клетке в выбранном направлении
+                    if (isAcross) {
+                        nextCol++;
+                    } else {
+                        nextRow++;
+                    }
+                    
+                    // Продолжаем двигаться через пробелы и тире в том же направлении
+                    while (
+                        nextRow < GRID_SIZE && 
+                        nextCol < GRID_SIZE && 
+                        !grid[nextRow][nextCol].isBlack &&
+                        (grid[nextRow][nextCol].isSpace || grid[nextRow][nextCol].isDash)
+                    ) {
+                        if (isAcross) {
+                            nextCol++;
+                        } else {
+                            nextRow++;
+                        }
+                    }
+
+                    // Переходим на следующую клетку если она принадлежит тому же слову
+                    if (nextRow < GRID_SIZE && nextCol < GRID_SIZE && !grid[nextRow][nextCol].isBlack) {
+                        // Проверяем, что следующая клетка все еще в пределах текущего слова
+                        const inCurrentWord = isAcross 
+                            ? (currentWord.row === nextRow && nextCol >= currentWord.col && nextCol < currentWord.col + currentWord.answer.length)
+                            : (currentWord.col === nextCol && nextRow >= currentWord.row && nextRow < currentWord.row + currentWord.answer.length);
+                        
+                        if (inCurrentWord) {
+                            selectedCell = { row: nextRow, col: nextCol };
+                            setTimeout(() => {
+                                const nextInput = document.querySelector(`input[data-row="${nextRow}"][data-col="${nextCol}"]`);
+                                if (nextInput) {
+                                    nextInput.focus();
+                                    nextInput.select();
+                                }
+                            }, 0);
+                        }
+                    }
+                }
+            }
+
+            if (checkCompletion()) {
+                isCompleted = true;
+                isRunning = false;
+                clearInterval(timerInterval);
+                localStorage.setItem('crosswordState', JSON.stringify({ grid, timer, isCompleted: true }));
+                showConfetti();
+            } else {
+                localStorage.setItem('crosswordState', JSON.stringify({ grid, timer, isCompleted }));
+            }
+
+            render();
+        }
+
+        function getCellColor(row, col) {
+            if (grid[row][col].isBlack) return 'bg-black';
+            if (grid[row][col].isSpace || grid[row][col].isDash) return 'bg-gray-700';
+            
+            // Подсветка текущего слова
+            if (currentDirection && selectedCell) {
+                const isAcross = currentDirection === 'across';
+                let currentWord = null;
+                
+                if (isAcross) {
+                    currentWord = words.across.find(w => 
+                        w.row === selectedCell.row && selectedCell.col >= w.col && selectedCell.col < w.col + w.answer.length
+                    );
+                    if (currentWord && currentWord.row === row && col >= currentWord.col && col < currentWord.col + currentWord.answer.length) {
+                        if (selectedCell.row === row && selectedCell.col === col) {
+                            return 'bg-blue-400';
+                        }
+                        return 'bg-blue-100';
+                    }
+                } else {
+                    currentWord = words.down.find(w => 
+                        w.col === selectedCell.col && selectedCell.row >= w.row && selectedCell.row < w.row + w.answer.length
+                    );
+                    if (currentWord && currentWord.col === col && row >= currentWord.row && row < currentWord.row + currentWord.answer.length) {
+                        if (selectedCell.row === row && selectedCell.col === col) {
+                            return 'bg-blue-400';
+                        }
+                        return 'bg-blue-100';
+                    }
+                }
+            }
+            
+            const wordInfo = findWordAtCell(row, col);
+            if (wordInfo) {
+                const { word, direction } = wordInfo;
+                if (isWordComplete(word, direction) && checkWord(word, direction)) {
+                    return 'bg-green-500';
+                }
+            }
+            
+            if (selectedCell && selectedCell.row === row && selectedCell.col === col) {
+                return 'bg-blue-300';
+            }
+            
+            return 'bg-white';
+        }
+
+        function render() {
+            const progress = calculateProgress();
+            const root = document.getElementById('root');
+            
+            root.innerHTML = `
+                <div class="min-h-screen bg-gradient-to-br from-purple-100 to-blue-100 p-4">
+                    <div class="max-w-4xl mx-auto">
+                        <div class="bg-white rounded-lg shadow-xl p-6 mb-4">
+                            <h1 class="text-3xl font-bold text-center text-purple-800 mb-2">
+                                RIDDLE ME THIS by beyond subtitles
+                            </h1>
+                            
+                            <div class="flex justify-between items-center mb-4">
+                                <div class="text-2xl font-mono font-bold text-gray-800">
+                                    ⏱️ ${formatTime(timer)}
+                                </div>
+                                <button 
+                                    onclick="resetGame()" 
+                                    class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded transition-colors"
+                                >
+                                    🔄 Начать заново
+                                </button>
+                            </div>
+
+                            <div class="mb-4">
+                                <div class="flex justify-between text-sm text-gray-600 mb-1">
+                                    <span>Прогресс</span>
+                                    <span>${progress.correctLetters} / ${progress.totalLetters}</span>
+                                </div>
+                                <div class="w-full bg-gray-200 rounded-full h-4 overflow-hidden">
+                                    <div 
+                                        class="bg-gradient-to-r from-purple-500 to-blue-500 h-full transition-all duration-300 rounded-full"
+                                        style="width: ${progress.percentage}%"
+                                    ></div>
+                                </div>
+                            </div>
+
+                            ${currentClue ? `
+                                <div class="bg-blue-50 border-l-4 border-blue-500 p-4 mb-4 rounded">
+                                    <p class="text-gray-800 font-medium">${currentClue}</p>
+                                </div>
+                            ` : ''}
+
+                            ${isCompleted ? `
+                                <div class="bg-green-100 border-4 border-green-500 p-6 mb-4 rounded-lg text-center">
+                                    <svg class="w-16 h-16 mx-auto mb-2 text-yellow-500" fill="currentColor" viewBox="0 0 24 24">
+                                        <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"/>
+                                    </svg>
+                                    <h2 class="text-3xl font-bold text-green-800 mb-2">YOU NAILED IT!</h2>
+                                    <p class="text-xl text-gray-700">Финальное время: ${formatTime(timer)}</p>
+                                </div>
+                            ` : ''}
+
+                            <div class="inline-block mx-auto">
+                                <div class="grid gap-0 border-2 border-gray-800" style="grid-template-columns: repeat(${GRID_SIZE}, 1fr)" id="crossword-grid">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            const gridContainer = document.getElementById('crossword-grid');
+            grid.forEach((row, rowIdx) => {
+                row.forEach((cell, colIdx) => {
+                    const cellDiv = document.createElement('div');
+                    cellDiv.className = `relative w-8 h-8 border border-gray-400 ${getCellColor(rowIdx, colIdx)} flex items-center justify-center cursor-pointer`;
+                    cellDiv.onclick = () => handleCellClick(rowIdx, colIdx);
+
+                    if (cell.number) {
+                        const numberSpan = document.createElement('span');
+                        numberSpan.className = 'absolute top-0 left-0.5 text-[8px] font-bold text-gray-600';
+                        numberSpan.textContent = cell.number;
+                        cellDiv.appendChild(numberSpan);
+                    }
+
+                    if (!cell.isBlack && !cell.isSpace && !cell.isDash) {
+                        const input = document.createElement('input');
+                        input.type = 'text';
+                        input.maxLength = 1;
+                        input.value = cell.letter;
+                        input.disabled = isCompleted;
+                        input.dataset.row = rowIdx;
+                        input.dataset.col = colIdx;
+                        input.className = 'w-full h-full text-center font-bold text-lg bg-transparent border-none outline-none uppercase';
+                        input.style.caretColor = 'transparent';
+                        input.setAttribute('inputmode', 'text');
+                        input.setAttribute('autocomplete', 'off');
+                        input.setAttribute('autocorrect', 'off');
+                        input.setAttribute('autocapitalize', 'characters');
+                        input.oninput = (e) => {
+                            if (e.target.value) {
+                                handleInput(rowIdx, colIdx, e.target.value.slice(-1));
+                            }
+                        };
+                        input.onkeydown = (e) => {
+                            if (e.key === 'Backspace' || e.key === 'Delete') {
+                                e.preventDefault();
+                                handleInput(rowIdx, colIdx, '');
+                            }
+                        };
+                        input.onfocus = (e) => {
+                            // При фокусе автоматически определяем направление
+                            if (!selectedCell || selectedCell.row !== rowIdx || selectedCell.col !== colIdx) {
+                                handleCellClick(rowIdx, colIdx);
+                            }
+                        };
+                        cellDiv.appendChild(input);
+                    } else if (cell.isDash) {
+                        const dashSpan = document.createElement('span');
+                        dashSpan.className = 'text-xl font-bold';
+                        dashSpan.textContent = '-';
+                        cellDiv.appendChild(dashSpan);
+                    }
+
+                    gridContainer.appendChild(cellDiv);
+                });
+            });
+        }
+
+        function startTimer() {
+            if (isRunning && !isCompleted) {
+                timerInterval = setInterval(() => {
+                    timer++;
+                    const timerElement = document.querySelector('.text-2xl.font-mono');
+                    if (timerElement) {
+                        timerElement.textContent = `⏱️ ${formatTime(timer)}`;
+                    }
+                }, 1000);
+            }
+        }
+
+        function resetGame() {
+            if (confirm('Вы уверены, что хотите начать заново? Весь прогресс будет потерян.')) {
+                localStorage.removeItem('crosswordState');
+                clearInterval(timerInterval);
+                timer = 0;
+                isCompleted = false;
+                isRunning = true;
+                selectedCell = null;
+                currentClue = '';
+                currentDirection = null;
+                grid = initializeGrid();
+                render();
+                startTimer();
+            }
+        }
+
+        grid = initializeGrid();
+        render();
+        startTimer();
+    </script>
+</body>
+</html>
